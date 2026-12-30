@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CryptoLaundryTracker - TrackerView 预览</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/echarts@5/dist/echarts.min.js"></script>
+  <style>
+    body { margin: 0; font-family: -apple-system, "Segoe UI", sans-serif; background: #f0f2f5; color: #1a1a1a; }
+    .container { padding: 20px; max-width: 1400px; margin: 0 auto; }
+    h1 { text-align: center; }
+    .card { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+    .card h3 { margin-top: 0; }
+    .row { display: flex; gap: 16px; }
+    .row > .card { flex: 1; }
+    .step { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .step strong { min-width: 140px; }
+    input[type=text] { padding: 8px 12px; border: 1px solid #d9d9d9; border-radius: 6px; width: 280px; }
+    button { padding: 8px 20px; background: #1677ff; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+    button:hover { background: #4096ff; }
+    button.secondary { background: #fff; color: #1677ff; border: 1px solid #1677ff; }
+    .tag { display: inline-block; padding: 2px 10px; border-radius: 10px; font-size: 12px; margin-right: 6px; }
+    .tag.green { background: #f6ffed; color: #52c41a; border: 1px solid #b7eb8f; }
+    .tag.orange { background: #fff7e6; color: #fa8c16; border: 1px solid #ffd591; }
+    #network { height: 600px; width: 100%; }
+    .path-info { margin-top: 12px; padding: 12px; background: #fafafa; border-radius: 6px; word-break: break-all; }
+    .status { font-size: 13px; color: #666; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>CryptoLaundryTracker - 资金追踪视图</h1>
+
+    <div class="card">
+      <h3>数据导入与追踪</h3>
+      <div class="step" style="margin-bottom: 16px;">
+        <strong>步骤 1：导入交易数据</strong>
+        <input type="file" id="csvInput" accept=".csv" />
+        <button class="secondary" id="demoBtn">载入示例数据</button>
+        <span id="importStatus" class="status">尚未导入</span>
+      </div>
+      <div class="step">
+        <strong>步骤 2：输入起始节点</strong>
+        <input type="text" id="startNode" placeholder="例如 user_0 或 0x1234..." value="user_0" />
+        <button id="trackBtn">追踪</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="card" style="flex: 2;">
+        <h3>交易网络图</h3>
+        <div id="network"></div>
+        <div id="pathInfo" class="path-info" style="display:none;">
+          <strong>追踪路径:</strong> <span id="pathText"></span>
+        </div>
+      </div>
+      <div class="card" style="flex: 1;">
+        <h3>节点信息</h3>
+        <div id="nodeInfo">
+          <p style="color:#999;">追踪后显示路径节点的详细风险信息</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const API_BASE = '/api/v1';
+
+let trackingPath = [];
+const networkChart = echarts.init(document.getElementById('network'));
+
+const mockCsv = `from_address,to_address,amount,timestamp
+user_0,exchange_binance,5000,2024-01-01T10:00:00
+user_0,exchange_coinbase,70,2024-01-01T10:05:00
+exchange_binance,user_2,4950,2024-01-01T10:30:00
+exchange_binance,user_4,37,2024-01-01T10:35:00
+user_2,exchange_coinbase,4900,2024-01-01T11:00:00
+exchange_coinbase,blacklist_0,4850,2024-01-01T11:30:00
+user_4,exchange_coinbase,86,2024-01-01T12:00:00
+user_1,blacklist_1,54,2024-01-01T12:30:00
+blacklist_1,blacklist_2,31,2024-01-01T13:00:00`;
+
+function getColor(crp) {
+  if (crp > 0.7) return '#ff4d4f';
+  if (crp > 0.4) return '#fa8c16';
+  return '#52c41a';
+}
+
+function renderGraph(visualizationData) {
+  if (!visualizationData) {
+    networkChart.clear();
+    return;
+  }
+  const nodes = visualizationData.nodes.map(n => ({
+    id: n.id,
+    name: n.name.length > 12 ? n.name.slice(0,10) + '...' : n.name,
+    fullName: n.name,
+    symbolSize: 15 + n.crp * 25,
+    itemStyle: { color: trackingPath.includes(n.id) ? '#1890ff' : getColor(n.crp) },
+    label: { show: true, formatter: n.name.length > 12 ? n.name.slice(0,10) + '...' : n.name }
+  }));
+
+  const edges = visualizationData.edges.map(e => {
+    const isPath = trackingPath.length > 1 && trackingPath.some((node, i) =>
+      i < trackingPath.length - 1 && node === e.source && trackingPath[i+1] === e.target);
+    return {
+      source: e.source,
+      target: e.target,
+      value: e.amount,
+      lineStyle: { width: Math.max(1, e.probability * 6), color: isPath ? '#1890ff' : '#bbb', curveness: 0.3 },
+      label: { show: e.amount > 1000, formatter: '$' + e.amount }
+    };
+  });
+
+  networkChart.setOption({
+    tooltip: {
+      trigger: 'item',
+      formatter: p => p.dataType === 'node' ? `${p.data.fullName || p.name}<br/>CRP: ${(p.data.crp || 0).toFixed(3)}` : `${p.data.source} → ${p.data.target}<br/>金额: $${p.data.value}`
+    },
+    series: [{
+      type: 'graph',
+      layout: 'force',
+      data: nodes,
+      links: edges,
+      roam: true,
+      force: { repulsion: 400, edgeLength: [100, 200] },
+      emphasis: { focus: 'adjacency' }
+    }]
+  }, true);
+}
+
+function setImportStatus(text, type) {
+  const el = document.getElementById('importStatus');
+  el.innerHTML = `<span class="tag ${type}">${text}</span>`;
+}
+
+async function importCsv(text, filename) {
+  const blob = new Blob([text], { type: 'text/csv' });
+  const file = new File([blob], filename || 'transactions.csv', { type: 'text/csv' });
+  const formData = new FormData();
+  formData.append('file', file);
+
+  try {
+    const res = await fetch(`${API_BASE}/import`, { method: 'POST', body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '导入失败');
+    setImportStatus(`已导入 ${data.tx_count} 条交易 · ${data.node_count} 节点 · ${data.edge_count} 边`, 'green');
+  } catch (e) {
+    setImportStatus(`导入失败: ${e.message}`, 'orange');
+  }
+}
+
+async function track(startNode) {
+  try {
+    const res = await fetch(`${API_BASE}/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start_node: startNode, time_window: 5 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || '追踪失败');
+
+    trackingPath = data.path.map(p => p.node_id);
+    renderGraph(data.visualization_data);
+
+    document.getElementById('pathInfo').style.display = 'block';
+    document.getElementById('pathText').textContent = trackingPath.join(' → ');
+
+    document.getElementById('nodeInfo').innerHTML = `
+      <p>路径上共 <strong>${trackingPath.length}</strong> 个节点</p>
+      <table style="width:100%;font-size:13px;border-collapse:collapse;">
+        <tr style="background:#fafafa;"><th style="text-align:left;padding:6px;">节点</th><th style="text-align:right;padding:6px;">CRP</th><th style="text-align:right;padding:6px;">转移概率</th></tr>
+        ${data.path.map(p => `<tr>
+          <td style="padding:6px;border-bottom:1px solid #f0f0f0;word-break:break-all;">${p.node_id.slice(0,12)}${p.node_id.length>12?'...':''}</td>
+          <td style="text-align:right;padding:6px;border-bottom:1px solid #f0f0f0;">${p.risk_potential.toFixed(3)}</td>
+          <td style="text-align:right;padding:6px;border-bottom:1px solid #f0f0f0;">${p.probability_to_next.toFixed(3)}</td>
+        </tr>`).join('')}
+      </table>
+      <ul style="font-size:12px;color:#888;margin-top:12px;">
+        <li>红色：高风险 (CRP &gt; 0.7)</li>
+        <li>橙色：中风险 (0.4 ~ 0.7)</li>
+        <li>绿色：低风险 (&lt; 0.4)</li>
+        <li>蓝色：当前追踪路径</li>
+      </ul>
+    `;
+  } catch (e) {
+    alert('追踪失败: ' + e.message);
+  }
+}
+
+document.getElementById('csvInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  await importCsv(text, file.name);
+});
+
+document.getElementById('demoBtn').addEventListener('click', async () => {
+  await importCsv(mockCsv, 'demo_transactions.csv');
+});
+
+document.getElementById('trackBtn').addEventListener('click', () => {
+  const node = document.getElementById('startNode').value.trim();
+  if (node) track(node);
+});
+
+window.addEventListener('resize', () => networkChart.resize());
+
+// 页面加载时检查后端状态
+fetch(`${API_BASE}/import/status`).then(r => r.json()).then(d => {
+  if (d.status === 'ready') {
+    setImportStatus(`后端已有缓存数据: ${d.tx_count} 条交易`, 'green');
+  } else {
+    setImportStatus('后端可用，未导入数据', 'orange');
+  }
+}).catch(() => setImportStatus('后端未连接，仅预览', 'orange'));
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+﻿from_address,to_address,amount,timestamp
+user_0,exchange_binance,5000,2024-01-01T10:00:00
+user_0,exchange_coinbase,70,2024-01-01T10:05:00
+exchange_binance,user_2,4950,2024-01-01T10:30:00
+user_2,exchange_coinbase,4900,2024-01-01T11:00:00
+exchange_coinbase,blacklist_0,4850,2024-01-01T11:30:00
