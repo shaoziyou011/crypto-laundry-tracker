@@ -4,3 +4,5 @@ python-multipart==0.0.37
 pydantic==2.14.4
 python-dotenv==1.2.5
 networkx==3.6.1
+pandas==2.2.3
+numpy==2.2.6
